@@ -97,6 +97,46 @@
          * ANIME & MANGA世界 - JAVASCRIPT CORE
          */
 
+        /**
+         * API Helper with Retry Logic & Rate Limiting
+         */
+        const apiRequest = async (url, maxRetries = 3) => {
+            let lastError;
+            
+            for (let attempt = 1; attempt <= maxRetries; attempt++) {
+                try {
+                    const res = await fetch(url);
+                    
+                    // Check for rate limiting (429)
+                    if (res.status === 429) {
+                        const retryAfter = res.headers.get('Retry-After') || 2;
+                        console.warn(`Rate limited. Retrying after ${retryAfter} seconds...`);
+                        await new Promise(resolve => setTimeout(resolve, retryAfter * 1000));
+                        continue;
+                    }
+                    
+                    // Check for other errors
+                    if (!res.ok) {
+                        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+                    }
+                    
+                    return await res.json();
+                    
+                } catch (err) {
+                    lastError = err;
+                    console.error(`Attempt ${attempt} failed:`, err.message);
+                    
+                    // Wait before retry (exponential backoff)
+                    if (attempt < maxRetries) {
+                        const delay = Math.pow(2, attempt) * 1000; // 2s, 4s, 8s
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    }
+                }
+            }
+            
+            throw lastError;
+        };
+
         const CONFIG = {
             API_BASE: 'https://api.jikan.moe/v4',
             GENRES: [
@@ -276,12 +316,18 @@
             }
 
             try {
-                const res = await fetch(url);
-                const data = await res.json();
+                const data = await apiRequest(url);
                 state.hasNextPage = data.pagination.has_next_page;
                 renderCards(data.data, isLoadMore);
             } catch (err) {
                 console.error("Fetch Error:", err);
+                // Show error message to user
+                const grid = document.getElementById('anime-grid');
+                grid.innerHTML = `<div class="col-span-full py-20 text-center opacity-70 font-black tracking-widest uppercase">
+                    <i class="fas fa-exclamation-triangle text-4xl text-[#e040fb] mb-4 block"></i>
+                    Terjadi kesalahan API. Silakan coba lagi nanti.<br>
+                    <span class="text-sm text-white/50">${err.message}</span>
+                </div>`;
             } finally {
                 state.loading = false;
                 document.getElementById('loader').classList.add('hidden');
